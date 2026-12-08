@@ -69,7 +69,7 @@ def post_process(
     if dark_mode:
         plt.style.use("dark_background")
     fig, ax = plt.subplots(figsize=(12, 10))
-    im = ax.imshow(df_sorted, cmap="viridis")
+    im = ax.imshow(df_sorted, cmap="viridis", vmin=0, vmax=1)
 
     # Show all ticks and label them with the respective list entries
     ax.set_xticks(np.arange(len(df_sorted.columns)))
