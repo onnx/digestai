@@ -38,7 +38,6 @@ class SimilarityWorker(QRunnable):
         if not self.model_id:
             raise ValueError("You must set the model id")
 
-        df_sorted = pd.DataFrame()
         try:
             most_similar, _, df_sorted = find_match(
                 self.model_filepath,
