@@ -1,4 +1,6 @@
 # Copyright(C) 2024 Advanced Micro Devices, Inc. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
 
 import os
 from datetime import datetime
@@ -20,7 +22,7 @@ from digest.model_class.digest_model import (
 )
 from digest.model_class.digest_onnx_model import DigestOnnxModel
 from digest.model_class.digest_report_model import DigestReportModel
-import utils.onnx_utils as onnx_utils
+from digest.utils import onnx_utils
 
 ROOT_FOLDER = os.path.dirname(__file__)
 

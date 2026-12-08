@@ -1,4 +1,6 @@
 # Copyright(C) 2024 Advanced Micro Devices, Inc. All rights reserved.
+#
+# SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: E402
 
 import os
@@ -32,7 +34,7 @@ from PySide6.QtWidgets import (
     QMenu,
 )
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QPixmap, QIcon, QFont
-from PySide6.QtCore import Qt, QSize, QThreadPool, Signal
+from PySide6.QtCore import Qt, QSize, QThreadPool, Signal, QTimer
 
 from digest.dialog import StatusDialog, InfoDialog, WarnDialog, ProgressDialog
 from digest.similarity_analysis import SimilarityWorker, post_process
@@ -44,6 +46,7 @@ from digest.ui.mainwindow_ui import Ui_MainWindow
 from digest.modelsummary import modelSummary
 from digest.node_summary import NodeSummary
 from digest.qt_utils import apply_dark_style_sheet
+from digest.logging_utils import configure_logging
 from digest.model_class.digest_model import SupportedModelTypes, DigestModel
 from digest.model_class.digest_onnx_model import (
     DigestOnnxModel,
@@ -53,7 +56,7 @@ from digest.model_class.digest_report_model import (
     DigestReportModel,
     LoadDigestReportModelWorker,
 )
-from utils import onnx_utils
+from digest.utils import onnx_utils
 
 
 class DigestConfig:
@@ -742,6 +745,7 @@ class DigestApp(QMainWindow):
     def closeEvent(self, event):
         """Ensure proper cleanup of resources when closing the application."""
         try:
+            self.multimodelselection_page.stop_workers()
             # Close all child windows
             for window in QApplication.topLevelWidgets():
                 if window != self:
@@ -765,6 +769,9 @@ def main():
         description="",
     )
     parser.add_argument(
+        "--smoke-test", action="store_true", help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
         "-i",
         "--input-file",
         type=str,
@@ -773,6 +780,7 @@ def main():
     )
 
     args = parser.parse_args()
+    configure_logging()
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -780,6 +788,8 @@ def main():
 
     window = DigestApp(args.input_file)
     window.showMaximized()
+    if args.smoke_test:
+        QTimer.singleShot(250, window.close)
     sys.exit(app.exec())
 
 
