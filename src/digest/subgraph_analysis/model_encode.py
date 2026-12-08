@@ -6,6 +6,7 @@ import os
 import json
 import hashlib
 import tempfile
+from pathlib import Path
 from collections import Counter
 from typing import Dict, Optional, List
 import argparse
@@ -405,12 +406,17 @@ def encode_model(model_path, model_name=None, dequantize=False, output_path=None
 
     out_location = os.path.abspath(output_path)
     os.makedirs(os.path.dirname(out_location), exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=os.path.dirname(out_location), delete=False
-    ) as json_file:
-        json.dump(model_description, json_file)
-        temporary_path = json_file.name
-    os.replace(temporary_path, out_location)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=os.path.dirname(out_location), delete=False
+        ) as json_file:
+            temporary_path = Path(json_file.name)
+            json.dump(model_description, json_file)
+        os.replace(temporary_path, out_location)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
     print(f"Model encoded and saved to {out_location}")
     return model_description
 

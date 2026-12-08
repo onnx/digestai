@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from digest.subgraph_analysis.model_encode import encode_model
 from digest.subgraph_analysis.find_match import _target_cache_path, find_match
 
 
@@ -78,3 +79,14 @@ def test_empty_target_operations_are_rejected(tmp_path):
             cache_dir=tmp_path / "cache",
             database_zip_path=database,
         )
+
+@pytest.mark.parametrize("operation", ["json.dump", "os.replace"])
+def test_failed_cache_write_preserves_previous_encoding(tmp_path, operation):
+    model = Path(__file__).with_name("resnet18.onnx")
+    cache = tmp_path / "cached.json"
+    cache.write_text("previous encoding", encoding="utf-8")
+    with patch(f"digest.subgraph_analysis.model_encode.{operation}", side_effect=OSError("write failed")):
+        with pytest.raises(OSError, match="write failed"):
+            encode_model(model, output_path=cache)
+    assert list(tmp_path.iterdir()) == [cache]
+    assert cache.read_text(encoding="utf-8") == "previous encoding"
