@@ -117,16 +117,18 @@ def get_dynamic_input_dims(onnx_model: onnx.ModelProto) -> List[str]:
     return dynamic_input_dim_names
 
 
+def get_tensor_shape(tensor: onnx.ValueInfoProto) -> List[Union[str, int]]:
+    return [
+        dim.dim_value if dim.HasField("dim_value") else dim.dim_param or "?"
+        for dim in tensor.type.tensor_type.shape.dim
+    ]
+
+
 def get_model_input_shapes_types(onnx_model: onnx.ModelProto):
     input_shapes_types = TensorData()
     for tensor in onnx_model.graph.input:
         input_shapes_types[tensor.name] = TensorInfo()
-        tensor_shape: List[Union[str, int]] = []
-        for dim in tensor.type.tensor_type.shape.dim:
-            if dim.dim_value:
-                tensor_shape.append(dim.dim_value)
-            else:
-                tensor_shape.append(dim.dim_param)
+        tensor_shape = get_tensor_shape(tensor)
 
         type_str, type_byte_size = tensor_type_to_str_and_size(
             tensor.type.tensor_type.elem_type
@@ -149,12 +151,7 @@ def get_model_output_shapes_types(onnx_model: onnx.ModelProto):
     output_shapes_types = TensorData()
     for tensor in onnx_model.graph.output:
         output_shapes_types[tensor.name] = TensorInfo()
-        tensor_shape: List[Union[str, int]] = []
-        for dim in tensor.type.tensor_type.shape.dim:
-            if dim.dim_value:
-                tensor_shape.append(dim.dim_value)
-            else:
-                tensor_shape.append(dim.dim_param)
+        tensor_shape = get_tensor_shape(tensor)
 
         type_str, type_byte_size = tensor_type_to_str_and_size(
             tensor.type.tensor_type.elem_type

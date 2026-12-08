@@ -96,11 +96,7 @@ class DigestOnnxModel(DigestModel):
                     or self.output_tensors_.get(node_input)
                 )
                 if tensor:
-                    for dim in tensor.type.tensor_type.shape.dim:
-                        if dim.HasField("dim_value"):
-                            input_tensor_info[node_input].shape.append(dim.dim_value)
-                        elif dim.HasField("dim_param"):
-                            input_tensor_info[node_input].shape.append(dim.dim_param)
+                    input_tensor_info[node_input].shape.extend(onnx_utils.get_tensor_shape(tensor))
 
                     dtype_str, dtype_bytes = onnx_utils.tensor_type_to_str_and_size(
                         tensor.type.tensor_type.elem_type
@@ -144,11 +140,7 @@ class DigestOnnxModel(DigestModel):
                     or self.output_tensors_.get(node_output)
                 )
                 if tensor:
-                    for dim in tensor.type.tensor_type.shape.dim:
-                        if dim.HasField("dim_value"):
-                            output_tensor_info[node_output].shape.append(dim.dim_value)
-                        elif dim.HasField("dim_param"):
-                            output_tensor_info[node_output].shape.append(dim.dim_param)
+                    output_tensor_info[node_output].shape.extend(onnx_utils.get_tensor_shape(tensor))
                     dtype_str, dtype_bytes = onnx_utils.tensor_type_to_str_and_size(
                         tensor.type.tensor_type.elem_type
                     )

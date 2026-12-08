@@ -89,10 +89,12 @@ def calculate_node_flops(
 
             x_shape_ints = cast(List[int], x_shape)
             w_shape_ints = cast(List[int], w_shape)
+            bias_index = 8 if node.op_type == "QLinearConv" else 2
             has_bias = (
-                node.op_type in {"Conv", "ConvTranspose"}
-                and len(node_info.inputs) == 3
-            ) or (node.op_type == "QLinearConv" and len(node_info.inputs) == 9)
+                node.op_type != "ConvInteger"
+                and len(node.input) > bias_index
+                and bool(node.input[bias_index])
+            )
 
             num_dims = len(x_shape_ints) - 2
             strides: List[int] = node_info.attributes.get("strides", [1] * num_dims)
@@ -117,7 +119,9 @@ def calculate_node_flops(
                 ).decode()
                 if auto_pad in {"SAME_UPPER", "SAME_LOWER"}:
                     out_dims.extend(
-                        (dimension + stride - 1) // stride
+                        dimension * stride
+                        if node.op_type == "ConvTranspose"
+                        else (dimension + stride - 1) // stride
                         for dimension, stride in zip(x_shape_ints[2:], strides)
                     )
                 else:
@@ -149,15 +153,15 @@ def calculate_node_flops(
                             ) // strides[index] + 1
                         out_dims.append(out_dim)
 
-            channels_per_output = (
-                w_shape_ints[0] // group
+            output_points = int(np.prod(out_dims))
+            # Dense kernel MACs before any cropping of the transposed output.
+            kernel_points = (
+                int(np.prod(x_shape_ints))
                 if node.op_type == "ConvTranspose"
-                else w_shape_ints[1]
+                else output_points
             )
-            kernel_flops = int(np.prod(np.array(kernel_shape)) * channels_per_output)
-            output_points = int(np.prod(np.array(out_dims)))
-            bias_ops = output_points if has_bias else 0
-            return FlopCalculation(2 * kernel_flops * output_points + bias_ops)
+            macs = kernel_points * w_shape_ints[1] * int(np.prod(kernel_shape))
+            return FlopCalculation(2 * macs + (output_points if has_bias else 0))
 
         if node.op_type in {"LSTM", "DynamicQuantizeLSTM"}:
             x_shape = node_info.get_input(0).shape

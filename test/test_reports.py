@@ -120,7 +120,39 @@ class TestDigestReports(unittest.TestCase):
             [weight, bias],
         )
 
-        self.assertEqual(model.node_data["conv_transpose"].flops, 17739)
+        self.assertEqual(model.node_data["conv_transpose"].flops, 3699)
+
+    def test_grouped_conv_transpose_same_padding_and_optional_bias(self):
+        weight = helper.make_tensor("W", TensorProto.FLOAT, [4, 3, 3, 3], [0.] * 108)
+        bias = helper.make_tensor("B", TensorProto.FLOAT, [6], [0.] * 6)
+        for auto_pad in ("SAME_UPPER", "SAME_LOWER"):
+            for bias_name in ("", "B"):
+                with self.subTest(auto_pad=auto_pad, bias=bias_name):
+                    node = helper.make_node(
+                        "ConvTranspose", ["X", "W", bias_name], ["Y"], name="conv",
+                        auto_pad=auto_pad, strides=[2, 2], group=2,
+                    )
+                    model = self.analyze_graph(
+                        [node],
+                        [helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 4, 4, 4])],
+                        [helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 6, 8, 8])],
+                        [weight, bias] if bias_name else [weight],
+                    )
+                    self.assertEqual(model.node_data["conv"].flops, 3456 + (384 if bias_name else 0))
+
+    def test_anonymous_dimension_preserves_rank_and_unknown_flops(self):
+        tensor = helper.make_tensor_value_info("X", TensorProto.FLOAT, [None, 3])
+        output = helper.make_tensor_value_info("Y", TensorProto.FLOAT, [None, 3])
+        model = self.analyze_graph(
+            [helper.make_node("Add", ["X", "X"], ["Y"], name="add")],
+            [tensor], [output],
+        )
+        self.assertEqual(model.model_outputs["Y"].shape, ["?", 3])
+        node = model.node_data["add"]
+        self.assertEqual(node.get_input(0).shape, ["?", 3])
+        self.assertEqual(len(node.get_output(0).shape), 2)
+        self.assertIsNone(node.get_output(0).size_kbytes)
+        self.assertIsNone(node.flops)
 
     def test_shared_initializer_is_counted_once(self):
         weight = helper.make_tensor("W", TensorProto.FLOAT, [3, 4], [0.0] * 12)
