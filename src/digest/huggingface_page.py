@@ -52,10 +52,8 @@ class HFSearchThread(QThread):
                 search_text = self.search_text.split("huggingface.co/")[-1]
                 hf_models = [hf_api.model_info(repo_id=search_text)]
             else:
-                hf_models = list(
-                    hf_api.list_models(
-                        search=self.search_text, filter="library:onnx"
-                    )
+                hf_models = hf_api.list_models(
+                    search=self.search_text, filter="library:onnx"
                 )
 
             column_data = {}
@@ -147,6 +145,14 @@ class HuggingfacePage(QWidget):
 
         self.ui.hf_info_label.setText(message)
 
+    def stop_workers(self):
+        for worker in (self.search_thread, self.download_thread):
+            if worker is not None:
+                worker.requestInterruption()
+        for worker in (self.search_thread, self.download_thread):
+            if worker is not None:
+                worker.wait()
+
     def default_state(self):
         self.update_message_label(
             info_message="Search above for ONNX files stored on Huggingface repos."
@@ -184,6 +190,8 @@ class HuggingfacePage(QWidget):
         return None  # Return None if no leaf is selected
 
     def on_search_btn_clicked(self):
+        if self.search_thread is not None:
+            return
         search_text = self.ui.hf_search_text.toPlainText().strip()
         if not search_text:
             return
@@ -195,7 +203,13 @@ class HuggingfacePage(QWidget):
         self.search_thread.signals.failed.connect(self.on_search_failed)
 
         # Start the search thread
+        self.search_thread.finished.connect(self._search_finished)
         self.search_thread.start()
+
+    @Slot()
+    def _search_finished(self):
+        self.search_thread.deleteLater()
+        self.search_thread = None
 
     @Slot(str)
     def on_search_started(self, search_text):
@@ -272,6 +286,8 @@ class HuggingfacePage(QWidget):
             )
 
     def download_hf_onnx_model(self):
+        if self.download_thread is not None:
+            return
         repo_id = self.currently_selected_hf_onnx["repo_id"]
         onnx_file = self.currently_selected_hf_onnx["onnx_file"]
         if not repo_id or not onnx_file or not onnx_file.endswith(".onnx"):
@@ -297,7 +313,13 @@ class HuggingfacePage(QWidget):
         # Handle cancel button in progress dialog
         self.download_progress_dialog.canceled.connect(self.cancel_download)
 
+        self.download_thread.finished.connect(self._download_finished)
         self.download_thread.start()
+
+    @Slot()
+    def _download_finished(self):
+        self.download_thread.deleteLater()
+        self.download_thread = None
 
     @Slot(str)
     def on_download_started(self, _filename):

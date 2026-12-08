@@ -29,6 +29,7 @@ class AnalysisThread(QThread):
     open_progress = Signal(str, int)  # Signal to open dialog
     step_progress = Signal()  # Signal to send progress value
     close_progress = Signal()  # Signal to close dialog
+    failed = Signal(str)
     completed = Signal(list)  # Signal for thread completion
 
     def __init__(self):
@@ -43,30 +44,32 @@ class AnalysisThread(QThread):
         # the user closes the window and re-opens it.
         self.open_progress.emit("Performing model analysis", len(self.model_dict))
 
-        for file, model in self.model_dict.items():
-            if self.user_canceled:
-                self.close_progress.emit()
-                self.completed.emit([])
-                return
-            self.step_progress.emit()
-            if model:
-                continue
-            model_name, file_ext = os.path.splitext(os.path.basename(file))
-            if file_ext == ".onnx":
-                model_proto = onnx_utils.load_onnx(file, False)
-                self.model_dict[file] = DigestOnnxModel(
-                    model_proto,
-                    onnx_filepath=file,
-                    model_name=model_name,
-                    save_proto=False,
-                )
-            elif file_ext == ".yaml":
-                self.model_dict[file] = DigestReportModel(file)
+        model_list = []
+        try:
+            for file, model in self.model_dict.items():
+                if self.user_canceled:
+                    break
+                self.step_progress.emit()
+                if model:
+                    continue
+                model_name, file_ext = os.path.splitext(os.path.basename(file))
+                if file_ext == ".onnx":
+                    model_proto = onnx_utils.load_onnx(file, False)
+                    self.model_dict[file] = DigestOnnxModel(
+                        model_proto,
+                        onnx_filepath=file,
+                        model_name=model_name,
+                        save_proto=False,
+                    )
+                elif file_ext == ".yaml":
+                    self.model_dict[file] = DigestReportModel(file)
 
-        self.close_progress.emit()
-
-        model_list = list(self.model_dict.values())
-
+            else:
+                model_list = list(self.model_dict.values())
+        except Exception as error:  # noqa: BLE001 -- report worker failures to the UI
+            self.failed.emit(f"Could not analyze {file}: {error}")
+        finally:
+            self.close_progress.emit()
         self.completed.emit(model_list)
 
     def stop_processing(self) -> None:
@@ -289,6 +292,7 @@ class MultiModelSelectionPage(QWidget):
             return
 
         self.analysis_thread = AnalysisThread()
+        self.analysis_thread.failed.connect(self.update_warning_label)
         self.analysis_thread.completed.connect(self.open_analysis)
         self.analysis_thread.close_progress.connect(self.close_progress)
         self.analysis_thread.step_progress.connect(self.step_progress)

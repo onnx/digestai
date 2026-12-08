@@ -39,6 +39,19 @@ class TestHFSearchThread(unittest.TestCase):
             search="onnx", filter="library:onnx"
         )
 
+    def test_interrupted_search_does_not_exhaust_results(self):
+        thread = HFSearchThread("onnx")
+        consumed = []
+        def models():
+            for i in range(10):
+                consumed.append(i)
+                yield SimpleNamespace(id=str(i))
+        with patch("digest.huggingface_page.hf_api.list_models", return_value=models()), patch.object(
+            thread, "isInterruptionRequested", return_value=True
+        ):
+            thread.run()
+        self.assertLessEqual(len(consumed), 1)
+
     def test_search_reports_top_level_hub_errors(self):
         thread = HFSearchThread("onnx")
         errors = []

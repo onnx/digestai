@@ -16,10 +16,11 @@ import yaml
 from PySide6.QtWidgets import QApplication, QFormLayout
 
 import digest.main  # noqa: F401 -- initializes generated Qt UI import paths
+from digest.huggingface_page import HuggingfacePage
 from digest.folder_scan import FolderScanThread
 from digest.freeze_inputs import FreezeInputs
 from digest.logging_utils import LogStream
-from digest.multi_model_selection_page import MultiModelSelectionPage
+from digest.multi_model_selection_page import AnalysisThread, MultiModelSelectionPage
 from digest.similarity_analysis import SimilarityWorker
 
 
@@ -222,3 +223,56 @@ raise RuntimeError('uncaught diagnostic')
     assert "stdout diagnostic" in text
     assert "stderr diagnostic" in text
     assert "RuntimeError: uncaught diagnostic" in text
+
+def test_analysis_closes_progress_when_selected_report_disappears(tmp_path):
+    thread = AnalysisThread()
+    report = str(tmp_path / "gone.yaml")
+    thread.model_dict = {report: None}
+    errors, closed, results = [], [], []
+    thread.failed.connect(errors.append)
+    thread.close_progress.connect(lambda: closed.append(True))
+    thread.completed.connect(results.append)
+    thread.run()
+    assert report in errors[0]
+    assert closed == [True]
+    assert results == [[]]
+
+@pytest.mark.parametrize("operation", ["search", "download"])
+def test_canceled_hub_worker_stays_owned_until_finished(app, operation, tmp_path):
+    page = HuggingfacePage()
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_request(*_args, **_kwargs):
+        entered.set()
+        release.wait(5)
+        return [] if operation == "search" else str(tmp_path / "model.onnx")
+
+    if operation == "search":
+        page.ui.hf_search_text.setPlainText("model")
+        request = "hf_api.list_models"
+        start = page.on_search_btn_clicked
+        cancel = page.cancel_search
+    else:
+        page.currently_selected_hf_onnx.update(repo_id="org/model", onnx_file="model.onnx")
+        request = "hf_hub_download"
+        start = page.download_hf_onnx_model
+        cancel = page.cancel_download
+    attr = f"{operation}_thread"
+    try:
+        with patch(f"digest.huggingface_page.{request}", side_effect=blocked_request) as call:
+            start()
+            assert entered.wait(3)
+            worker = getattr(page, attr)
+            app.processEvents()
+            cancel()
+            start()
+            assert getattr(page, attr) is worker
+            assert call.call_count == 1
+            release.set()
+            assert worker.wait(3000)
+            app.processEvents()
+            assert getattr(page, attr) is None
+    finally:
+        release.set()
+        page.stop_workers()
+        page.close()

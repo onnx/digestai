@@ -230,9 +230,9 @@ class DigestApp(QMainWindow):
         self.stats_save_button_flag: Dict[str, bool] = {}
 
         # Set up the HUGGINGFACE Page
-        huggingface_page = HuggingfacePage()
-        huggingface_page.model_signal.connect(self.load_model)
-        self.ui.stackedWidget.insertWidget(self.Page.HUGGINGFACE, huggingface_page)
+        self.huggingface_page = HuggingfacePage()
+        self.huggingface_page.model_signal.connect(self.load_model)
+        self.ui.stackedWidget.insertWidget(self.Page.HUGGINGFACE, self.huggingface_page)
 
         # Set up the multi model page and relevant button
         self.multimodelselection_page = MultiModelSelectionPage()
@@ -736,6 +736,7 @@ class DigestApp(QMainWindow):
     def closeEvent(self, event):
         """Ensure proper cleanup of resources when closing the application."""
         try:
+            self.huggingface_page.stop_workers()
             self.multimodelselection_page.stop_workers()
             # Close all child windows
             for window in QApplication.topLevelWidgets():
