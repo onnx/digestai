@@ -6,9 +6,11 @@ import os
 import unittest
 import tempfile
 import csv
-import utils.onnx_utils as onnx_utils
+import yaml
+from digest.utils import onnx_utils
 from digest.model_class.digest_onnx_model import DigestOnnxModel
 from digest.model_class.digest_report_model import compare_yaml_files
+from digest.model_class.digest_report_model import validate_yaml
 
 TEST_DIR = os.path.dirname(os.path.abspath(__file__))
 TEST_ONNX = os.path.join(TEST_DIR, "resnet18.onnx")
@@ -23,6 +25,26 @@ TEST_NODES_CSV_REPORT = os.path.join(TEST_DIR, "resnet18_reports/resnet18_nodes.
 
 class TestDigestReports(unittest.TestCase):
 
+    def test_report_schema_rejects_wrong_field_types(self):
+        with open(TEST_SUMMARY_YAML_REPORT, "r", encoding="utf-8") as report_file:
+            report = yaml.safe_load(report_file)
+        report["flops"] = "many"
+
+        with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w") as invalid_report:
+            yaml.safe_dump(report, invalid_report)
+            invalid_report.flush()
+            self.assertFalse(validate_yaml(invalid_report.name))
+
+    def test_report_schema_rejects_unknown_versions(self):
+        with open(TEST_SUMMARY_YAML_REPORT, "r", encoding="utf-8") as report_file:
+            report = yaml.safe_load(report_file)
+        report["report_schema_version"] = 999
+
+        with tempfile.NamedTemporaryFile(suffix=".yaml", mode="w") as invalid_report:
+            yaml.safe_dump(report, invalid_report)
+            invalid_report.flush()
+            self.assertFalse(validate_yaml(invalid_report.name))
+
     def compare_files_line_by_line(self, file1, file2, skip_lines=0):
         with open(file1, "r", encoding="utf-8") as f1, open(
             file2, "r", encoding="utf-8"
@@ -31,12 +53,14 @@ class TestDigestReports(unittest.TestCase):
                 next(f1)
                 next(f2)
 
-            for line1, line2 in zip(f1, f2):
-                line1 = line1.rstrip("\n")
-                line2 = line2.rstrip("\n")
-                self.assertEqual(
-                    line1, line2, msg=f"Difference in line: {line1} vs {line2}"
-                )
+            lines1 = [line.rstrip("\n") for line in f1]
+            lines2 = [line.rstrip("\n") for line in f2]
+            self.assertEqual(
+                len(lines1),
+                len(lines2),
+                msg=f"Different line counts: {len(lines1)} vs {len(lines2)}",
+            )
+            self.assertEqual(lines1, lines2)
 
     def compare_csv_files(self, file1, file2, skip_lines=0):
         with open(file1, "r", encoding="utf-8") as f1, open(
@@ -49,8 +73,14 @@ class TestDigestReports(unittest.TestCase):
                 next(reader1)
                 next(reader2)
 
-            for row1, row2 in zip(reader1, reader2):
-                self.assertEqual(row1, row2, msg=f"Difference in row: {row1} vs {row2}")
+            rows1 = list(reader1)
+            rows2 = list(reader2)
+            self.assertEqual(
+                len(rows1),
+                len(rows2),
+                msg=f"Different row counts: {len(rows1)} vs {len(rows2)}",
+            )
+            self.assertEqual(rows1, rows2)
 
     def test_against_example_reports(self):
         model_proto = onnx_utils.load_onnx(TEST_ONNX, load_external_data=False)
