@@ -39,6 +39,13 @@ class TensorInfo:
     dtype_bytes: Optional[int] = None
     size_kbytes: Optional[float] = None
     shape: List[Union[int, str]] = field(default_factory=list)
+    rank_known: bool = True
+
+    def report_fields(self):
+        fields = vars(self).copy()
+        if self.rank_known:
+            fields.pop("rank_known")
+        return fields
 
 
 class TensorData(OrderedDict[str, TensorInfo]):

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
-from typing import List, Dict, Optional, Tuple, cast
+from typing import Dict, Optional, Tuple
 from PySide6.QtCore import QRunnable, Signal, Slot, QObject
 from datetime import datetime
 import importlib.metadata
@@ -19,6 +19,7 @@ from digest.model_class.digest_model import (
     TensorData,
     TensorInfo,
 )
+from digest.model_class.flop_calculator import calculate_node_flops
 from digest.report_schema import REPORT_SCHEMA_VERSION
 from digest.utils import onnx_utils
 
@@ -95,11 +96,8 @@ class DigestOnnxModel(DigestModel):
                     or self.output_tensors_.get(node_input)
                 )
                 if tensor:
-                    for dim in tensor.type.tensor_type.shape.dim:
-                        if dim.HasField("dim_value"):
-                            input_tensor_info[node_input].shape.append(dim.dim_value)
-                        elif dim.HasField("dim_param"):
-                            input_tensor_info[node_input].shape.append(dim.dim_param)
+                    input_tensor_info[node_input].rank_known = tensor.type.tensor_type.HasField("shape")
+                    input_tensor_info[node_input].shape.extend(onnx_utils.get_tensor_shape(tensor))
 
                     dtype_str, dtype_bytes = onnx_utils.tensor_type_to_str_and_size(
                         tensor.type.tensor_type.elem_type
@@ -114,12 +112,14 @@ class DigestOnnxModel(DigestModel):
             else:
                 dtype_str = None
                 dtype_bytes = None
+                input_tensor_info[node_input].rank_known = False
 
             input_tensor_info[node_input].dtype = dtype_str
             input_tensor_info[node_input].dtype_bytes = dtype_bytes
 
             if (
-                all(isinstance(s, int) for s in input_tensor_info[node_input].shape)
+                input_tensor_info[node_input].rank_known
+                and all(isinstance(s, int) for s in input_tensor_info[node_input].shape)
                 and dtype_bytes
             ):
                 tensor_size = float(
@@ -143,12 +143,8 @@ class DigestOnnxModel(DigestModel):
                     or self.output_tensors_.get(node_output)
                 )
                 if tensor:
-                    output_tensor_info[node_output].shape.extend(
-                        [
-                            int(dim.dim_value)
-                            for dim in tensor.type.tensor_type.shape.dim
-                        ]
-                    )
+                    output_tensor_info[node_output].rank_known = tensor.type.tensor_type.HasField("shape")
+                    output_tensor_info[node_output].shape.extend(onnx_utils.get_tensor_shape(tensor))
                     dtype_str, dtype_bytes = onnx_utils.tensor_type_to_str_and_size(
                         tensor.type.tensor_type.elem_type
                     )
@@ -163,12 +159,14 @@ class DigestOnnxModel(DigestModel):
             else:
                 dtype_str = None
                 dtype_bytes = None
+                output_tensor_info[node_output].rank_known = False
 
             output_tensor_info[node_output].dtype = dtype_str
             output_tensor_info[node_output].dtype_bytes = dtype_bytes
 
             if (
-                all(isinstance(s, int) for s in output_tensor_info[node_output].shape)
+                output_tensor_info[node_output].rank_known
+                and all(isinstance(s, int) for s in output_tensor_info[node_output].shape)
                 and dtype_bytes
             ):
                 tensor_size = float(
@@ -234,6 +232,10 @@ class DigestOnnxModel(DigestModel):
                 tensor.name: tensor for tensor in onnx_model.graph.initializer
             }
 
+        # Initializers are model-owned values. Count each initializer once even if
+        # multiple nodes share it.
+        self.parameters = onnx_utils.get_parameter_count(onnx_model)
+
         for node in onnx_model.graph.node:
 
             node_info = NodeInfo()
@@ -254,7 +256,6 @@ class DigestOnnxModel(DigestModel):
                     if all(isinstance(dim, int) for dim in input_tensor.shape):
                         input_parameters = int(np.prod(np.array(input_tensor.shape)))
                         node_info.parameters += input_parameters
-                        self.parameters += input_parameters
                         self.node_type_parameters[node.op_type] = (
                             self.node_type_parameters.get(node.op_type, 0)
                             + input_parameters
@@ -274,236 +275,10 @@ class DigestOnnxModel(DigestModel):
                 self.flops = None
                 node_info.flops = None
 
-            try:
-
-                if (
-                    node.op_type == "MatMul"
-                    or node.op_type == "MatMulInteger"
-                    or node.op_type == "QLinearMatMul"
-                ):
-
-                    input_a = node_info.get_input(0).shape
-                    if node.op_type == "QLinearMatMul":
-                        input_b = node_info.get_input(3).shape
-                    else:
-                        input_b = node_info.get_input(1).shape
-
-                    if not all(
-                        isinstance(dim, int) for dim in input_a
-                    ) or not isinstance(input_b[-1], int):
-                        node_info.flops = None
-                        self.flops = None
-                        continue
-
-                    node_info.flops = int(
-                        2 * np.prod(np.array(input_a), dtype=np.int64) * input_b[-1]
-                    )
-
-                elif (
-                    node.op_type == "Mul"
-                    or node.op_type == "Div"
-                    or node.op_type == "Add"
-                ):
-                    input_a = node_info.get_input(0).shape
-                    input_b = node_info.get_input(1).shape
-
-                    if not all(isinstance(dim, int) for dim in input_a) or not all(
-                        isinstance(dim, int) for dim in input_b
-                    ):
-                        node_info.flops = None
-                        self.flops = None
-                        continue
-
-                    node_info.flops = int(
-                        np.prod(np.array(input_a), dtype=np.int64)
-                    ) + int(np.prod(np.array(input_b), dtype=np.int64))
-
-                elif node.op_type == "Gemm" or node.op_type == "QGemm":
-                    x_shape = node_info.get_input(0).shape
-                    if node.op_type == "Gemm":
-                        w_shape = node_info.get_input(1).shape
-                    else:
-                        w_shape = node_info.get_input(3).shape
-
-                    if not all(isinstance(dim, int) for dim in x_shape) or not all(
-                        isinstance(dim, int) for dim in w_shape
-                    ):
-                        node_info.flops = None
-                        self.flops = None
-                        continue
-
-                    mm_dims = [
-                        (
-                            x_shape[0]
-                            if not node_info.attributes.get("transA", 0)
-                            else x_shape[1]
-                        ),
-                        (
-                            x_shape[1]
-                            if not node_info.attributes.get("transA", 0)
-                            else x_shape[0]
-                        ),
-                        (
-                            w_shape[1]
-                            if not node_info.attributes.get("transB", 0)
-                            else w_shape[0]
-                        ),
-                    ]
-
-                    node_info.flops = int(
-                        2 * np.prod(np.array(mm_dims), dtype=np.int64)
-                    )
-
-                    if len(mm_dims) == 3:  # if there is a bias input
-                        bias_shape = node_info.get_input(2).shape
-                        node_info.flops += int(np.prod(np.array(bias_shape)))
-
-                elif (
-                    node.op_type == "Conv"
-                    or node.op_type == "ConvInteger"
-                    or node.op_type == "QLinearConv"
-                    or node.op_type == "ConvTranspose"
-                ):
-                    # N, C, d1, ..., dn
-                    x_shape = node_info.get_input(0).shape
-
-                    # M, C/group, k1, ..., kn. Note C and M are swapped for ConvTranspose
-                    if node.op_type == "QLinearConv":
-                        w_shape = node_info.get_input(3).shape
-                    else:
-                        w_shape = node_info.get_input(1).shape
-
-                    if not all(isinstance(dim, int) for dim in x_shape):
-                        node_info.flops = None
-                        self.flops = None
-                        continue
-
-                    x_shape_ints = cast(List[int], x_shape)
-                    w_shape_ints = cast(List[int], w_shape)
-
-                    has_bias = False  # Note, ConvInteger has no bias
-                    if node.op_type == "Conv" and len(node_info.inputs) == 3:
-                        has_bias = True
-                    elif node.op_type == "QLinearConv" and len(node_info.inputs) == 9:
-                        has_bias = True
-
-                    num_dims = len(x_shape_ints) - 2
-                    strides = node_info.attributes.get(
-                        "strides", [1] * num_dims
-                    )  # type: List[int]
-                    dilation = node_info.attributes.get(
-                        "dilations", [1] * num_dims
-                    )  # type: List[int]
-                    kernel_shape = w_shape_ints[2:]
-                    batch_size = x_shape_ints[0]
-                    out_channels = w_shape_ints[0]
-                    out_dims = [batch_size, out_channels]
-                    output_shape = node_info.attributes.get(
-                        "output_shape", []
-                    )  # type: List[int]
-
-                    # If output_shape is given then we do not need to compute it ourselves
-                    # The output_shape attribute does not include batch_size or channels and
-                    # is only valid for ConvTranspose
-                    if output_shape:
-                        out_dims.extend(output_shape)
-                    else:
-                        auto_pad = node_info.attributes.get(
-                            "auto_pad", "NOTSET".encode()
-                        ).decode()
-                        # SAME expects padding so that the output_shape = CEIL(input_shape / stride)
-                        if auto_pad == "SAME_UPPER" or auto_pad == "SAME_LOWER":
-                            out_dims.extend(
-                                [x * s for x, s in zip(x_shape_ints[2:], strides)]
-                            )
-                        else:
-                            # NOTSET means just use pads attribute
-                            if auto_pad == "NOTSET":
-                                pads = node_info.attributes.get(
-                                    "pads", [0] * num_dims * 2
-                                )
-                            # VALID essentially means no padding
-                            elif auto_pad == "VALID":
-                                pads = [0] * num_dims * 2
-
-                            for i in range(num_dims):
-                                dim_in = x_shape_ints[i + 2]  # type: int
-
-                                if node.op_type == "ConvTranspose":
-                                    out_dim = (
-                                        strides[i] * (dim_in - 1)
-                                        + ((kernel_shape[i] - 1) * dilation[i] + 1)
-                                        - pads[i]
-                                        - pads[i + num_dims]
-                                    )
-                                else:
-                                    out_dim = (
-                                        dim_in
-                                        + pads[i]
-                                        + pads[i + num_dims]
-                                        - dilation[i] * (kernel_shape[i] - 1)
-                                        - 1
-                                    ) // strides[i] + 1
-
-                                out_dims.append(out_dim)
-
-                    kernel_flops = int(
-                        np.prod(np.array(kernel_shape)) * w_shape_ints[1]
-                    )
-                    output_points = int(np.prod(np.array(out_dims)))
-                    bias_ops = output_points if has_bias else int(0)
-                    node_info.flops = 2 * kernel_flops * output_points + bias_ops
-
-                elif node.op_type == "LSTM" or node.op_type == "DynamicQuantizeLSTM":
-
-                    x_shape = node_info.get_input(
-                        0
-                    ).shape  # seq_length, batch_size, input_dim
-
-                    if not all(isinstance(dim, int) for dim in x_shape):
-                        node_info.flops = None
-                        self.flops = None
-                        continue
-
-                    x_shape_ints = cast(List[int], x_shape)
-                    hidden_size = node_info.attributes["hidden_size"]
-                    direction = (
-                        2
-                        if node_info.attributes.get("direction")
-                        == "bidirectional".encode()
-                        else 1
-                    )
-
-                    has_bias = True if len(node_info.inputs) >= 4 else False
-                    if has_bias:
-                        bias_shape = node_info.get_input(3).shape
-                        if isinstance(bias_shape[1], int):
-                            bias_ops = bias_shape[1]
-                        else:
-                            bias_ops = 0
-                    else:
-                        bias_ops = 0
-                    # seq_length, batch_size, input_dim = x_shape
-                    if not isinstance(bias_ops, int):
-                        bias_ops = int(0)
-                    num_gates = int(4)
-                    gate_input_flops = int(2 * x_shape_ints[2] * hidden_size)
-                    gate_hid_flops = int(2 * hidden_size * hidden_size)
-                    unit_flops = (
-                        num_gates * (gate_input_flops + gate_hid_flops) + bias_ops
-                    )
-                    node_info.flops = (
-                        x_shape_ints[1] * x_shape_ints[0] * direction * unit_flops
-                    )
-                # In this case we just hit an op that doesn't have FLOPs
-                else:
-                    node_info.flops = None
-
-            except IndexError as err:
-                print(f"Error parsing node {node.name}: {err}")
-                node_info.flops = None
+            calculation = calculate_node_flops(node, node_info)
+            node_info.flops = calculation.flops
+            if not calculation.complete:
                 self.flops = None
-                continue
 
             # Update the model level flops count
             if node_info.flops is not None and self.flops is not None:
@@ -522,8 +297,8 @@ class DigestOnnxModel(DigestModel):
 
         report_date = datetime.now().strftime("%B %d, %Y")
 
-        input_tensors = dict({k: vars(v) for k, v in self.model_inputs.items()})
-        output_tensors = dict({k: vars(v) for k, v in self.model_outputs.items()})
+        input_tensors = dict({k: v.report_fields() for k, v in self.model_inputs.items()})
+        output_tensors = dict({k: v.report_fields() for k, v in self.model_outputs.items()})
         digest_version = importlib.metadata.version("digestai")
 
         yaml_data = {
