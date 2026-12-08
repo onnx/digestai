@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtGui import QFont
 from PySide6.QtCore import Qt, Signal
-from utils import onnx_utils
+from digest.utils import onnx_utils
 from digest.ui.pytorchingest_ui import Ui_pytorchIngest
 from digest.qt_utils import apply_dark_style_sheet
 from digest.model_class.digest_pytorch_model import (
@@ -234,6 +234,8 @@ class PyTorchIngest(QWidget):
             message = f"ℹ️ {info_message}"
         elif warn_message:
             message = f"⚠️ {warn_message}"
+        else:
+            message = ""
 
         self.ui.selectDirLabel.setText(message)
 
