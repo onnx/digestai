@@ -154,6 +154,23 @@ class TestDigestReports(unittest.TestCase):
         self.assertIsNone(node.get_output(0).size_kbytes)
         self.assertIsNone(node.flops)
 
+    def test_unknown_output_rank_is_distinct_from_scalar(self):
+        for op, inputs in (("MatMul", ([3], [3])), ("Add", ([], []))):
+            for shape in (None, []):
+                with self.subTest(op=op, shape=shape), patch(
+                    "onnx.shape_inference.infer_shapes", side_effect=lambda model, **_: model
+                ):
+                    model = self.analyze_graph(
+                        [helper.make_node(op, ["X", "W"], ["Y"], name="op")],
+                        [helper.make_tensor_value_info(name, TensorProto.FLOAT, dims)
+                         for name, dims in zip(("X", "W"), inputs)],
+                        [helper.make_tensor_value_info("Y", TensorProto.FLOAT, shape)],
+                    )
+                    expected = None if shape is None else (6 if op == "MatMul" else 1)
+                    self.assertEqual(model.node_data["op"].flops, expected)
+                    self.assertEqual(model.flops, expected)
+                    self.assertEqual(model.model_outputs["Y"].rank_known, shape is not None)
+
     def test_shared_initializer_is_counted_once(self):
         weight = helper.make_tensor("W", TensorProto.FLOAT, [3, 4], [0.0] * 12)
         model = self.analyze_graph(

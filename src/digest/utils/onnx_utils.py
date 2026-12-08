@@ -127,7 +127,7 @@ def get_tensor_shape(tensor: onnx.ValueInfoProto) -> List[Union[str, int]]:
 def get_model_input_shapes_types(onnx_model: onnx.ModelProto):
     input_shapes_types = TensorData()
     for tensor in onnx_model.graph.input:
-        input_shapes_types[tensor.name] = TensorInfo()
+        input_shapes_types[tensor.name] = TensorInfo(rank_known=tensor.type.tensor_type.HasField("shape"))
         tensor_shape = get_tensor_shape(tensor)
 
         type_str, type_byte_size = tensor_type_to_str_and_size(
@@ -135,7 +135,11 @@ def get_model_input_shapes_types(onnx_model: onnx.ModelProto):
         )
 
         size_kbytes = None
-        if all(isinstance(s, int) for s in tensor_shape) and type_byte_size:
+        if (
+            input_shapes_types[tensor.name].rank_known
+            and all(isinstance(s, int) for s in tensor_shape)
+            and type_byte_size
+        ):
             tensor_size = float(np.prod(np.array(tensor_shape)))
             size_kbytes = tensor_size * float(type_byte_size) / 1024.0
 
@@ -150,7 +154,7 @@ def get_model_input_shapes_types(onnx_model: onnx.ModelProto):
 def get_model_output_shapes_types(onnx_model: onnx.ModelProto):
     output_shapes_types = TensorData()
     for tensor in onnx_model.graph.output:
-        output_shapes_types[tensor.name] = TensorInfo()
+        output_shapes_types[tensor.name] = TensorInfo(rank_known=tensor.type.tensor_type.HasField("shape"))
         tensor_shape = get_tensor_shape(tensor)
 
         type_str, type_byte_size = tensor_type_to_str_and_size(
@@ -158,7 +162,11 @@ def get_model_output_shapes_types(onnx_model: onnx.ModelProto):
         )
 
         size_kbytes = None
-        if all(isinstance(s, int) for s in tensor_shape) and type_byte_size:
+        if (
+            output_shapes_types[tensor.name].rank_known
+            and all(isinstance(s, int) for s in tensor_shape)
+            and type_byte_size
+        ):
             tensor_size = float(np.prod(np.array(tensor_shape)))
             size_kbytes = tensor_size * float(type_byte_size) / 1024.0
 

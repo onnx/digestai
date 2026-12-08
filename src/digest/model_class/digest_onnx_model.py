@@ -96,6 +96,7 @@ class DigestOnnxModel(DigestModel):
                     or self.output_tensors_.get(node_input)
                 )
                 if tensor:
+                    input_tensor_info[node_input].rank_known = tensor.type.tensor_type.HasField("shape")
                     input_tensor_info[node_input].shape.extend(onnx_utils.get_tensor_shape(tensor))
 
                     dtype_str, dtype_bytes = onnx_utils.tensor_type_to_str_and_size(
@@ -111,12 +112,14 @@ class DigestOnnxModel(DigestModel):
             else:
                 dtype_str = None
                 dtype_bytes = None
+                input_tensor_info[node_input].rank_known = False
 
             input_tensor_info[node_input].dtype = dtype_str
             input_tensor_info[node_input].dtype_bytes = dtype_bytes
 
             if (
-                all(isinstance(s, int) for s in input_tensor_info[node_input].shape)
+                input_tensor_info[node_input].rank_known
+                and all(isinstance(s, int) for s in input_tensor_info[node_input].shape)
                 and dtype_bytes
             ):
                 tensor_size = float(
@@ -140,6 +143,7 @@ class DigestOnnxModel(DigestModel):
                     or self.output_tensors_.get(node_output)
                 )
                 if tensor:
+                    output_tensor_info[node_output].rank_known = tensor.type.tensor_type.HasField("shape")
                     output_tensor_info[node_output].shape.extend(onnx_utils.get_tensor_shape(tensor))
                     dtype_str, dtype_bytes = onnx_utils.tensor_type_to_str_and_size(
                         tensor.type.tensor_type.elem_type
@@ -155,12 +159,14 @@ class DigestOnnxModel(DigestModel):
             else:
                 dtype_str = None
                 dtype_bytes = None
+                output_tensor_info[node_output].rank_known = False
 
             output_tensor_info[node_output].dtype = dtype_str
             output_tensor_info[node_output].dtype_bytes = dtype_bytes
 
             if (
-                all(isinstance(s, int) for s in output_tensor_info[node_output].shape)
+                output_tensor_info[node_output].rank_known
+                and all(isinstance(s, int) for s in output_tensor_info[node_output].shape)
                 and dtype_bytes
             ):
                 tensor_size = float(
@@ -291,8 +297,8 @@ class DigestOnnxModel(DigestModel):
 
         report_date = datetime.now().strftime("%B %d, %Y")
 
-        input_tensors = dict({k: vars(v) for k, v in self.model_inputs.items()})
-        output_tensors = dict({k: vars(v) for k, v in self.model_outputs.items()})
+        input_tensors = dict({k: v.report_fields() for k, v in self.model_inputs.items()})
+        output_tensors = dict({k: v.report_fields() for k, v in self.model_outputs.items()})
         digest_version = importlib.metadata.version("digestai")
 
         yaml_data = {

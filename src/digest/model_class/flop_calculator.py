@@ -24,7 +24,10 @@ def calculate_node_flops(
     try:
         if node.op_type in {"MatMul", "MatMulInteger", "QLinearMatMul"}:
             input_a = node_info.get_input(0).shape
-            output_shape = node_info.get_output(0).shape
+            output = node_info.get_output(0)
+            if not output.rank_known:
+                return FlopCalculation(None, complete=False)
+            output_shape = output.shape
             if (
                 not all(isinstance(dim, int) for dim in output_shape)
                 or not input_a
@@ -40,7 +43,10 @@ def calculate_node_flops(
             )
 
         if node.op_type in {"Mul", "Div", "Add"}:
-            output_shape = node_info.get_output(0).shape
+            output = node_info.get_output(0)
+            if not output.rank_known:
+                return FlopCalculation(None, complete=False)
+            output_shape = output.shape
             if not all(isinstance(dim, int) for dim in output_shape):
                 return FlopCalculation(None, complete=False)
             return FlopCalculation(
