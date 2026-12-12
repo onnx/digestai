@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import onnx
 import pytest
 import yaml
-from PySide6.QtWidgets import QApplication, QFormLayout
+from PySide6.QtWidgets import QFormLayout
 
 import digest.main  # noqa: F401 -- initializes generated Qt UI import paths
 from digest.folder_scan import FolderScanThread
@@ -21,13 +21,6 @@ from digest.freeze_inputs import FreezeInputs
 from digest.logging_utils import LogStream
 from digest.multi_model_selection_page import MultiModelSelectionPage
 from digest.similarity_analysis import SimilarityWorker
-
-
-@pytest.fixture(scope="module")
-def app():
-    application = QApplication.instance() or QApplication([])
-    application.setQuitOnLastWindowClosed(False)
-    yield application
 
 
 def dynamic_model():
